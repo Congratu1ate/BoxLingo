@@ -1,3 +1,5 @@
+using BoxLingo.App;
+
 namespace BoxLingo.Result;
 
 /// <summary>
@@ -7,6 +9,7 @@ public sealed class ResultForm : Form
 {
     public ResultForm(string originalText, string translatedText)
     {
+        Icon = AppIcon.Shared;
         Text = "框译 · 翻译结果";
         FormBorderStyle = FormBorderStyle.SizableToolWindow;
         TopMost = true;

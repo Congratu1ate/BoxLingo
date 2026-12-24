@@ -10,12 +10,17 @@
     <RootNamespace>BoxLingo</RootNamespace>
     <AssemblyName>BoxLingo</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\BoxLingo.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\BoxLingo.ico" LogicalName="BoxLingo.Assets.BoxLingo.ico" />
   </ItemGroup>
 
 </Project>

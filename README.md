@@ -1,5 +1,7 @@
 # 框译（BoxLingo）
 
+<img src="logo/BoxLingo_Brand_Assets/boxlingo_app_icon_256.png" width="96" alt="BoxLingo 图标" />
+
 Windows 桌面端轻量级截屏翻译工具 —— 按快捷键 → 框选区域 → 原地看到译文。
 
 > 项目背景、指标与技术方案详见 [框译BoxLingo_立项书.md](./框译BoxLingo_立项书.md)。
@@ -62,3 +64,10 @@ dotnet publish src/BoxLingo/BoxLingo.csproj -c Release -r win-x64 --self-contain
 | 专用工作集（Private Working Set） | ~8.8 MB | ≤ 50 MB（上限 163 MB） |
 
 > 数据为启动后空闲测量；连续翻译 50 次后的内存待实测。
+
+## 品牌资产
+
+Logo 与图标位于 [`logo/BoxLingo_Brand_Assets`](logo/BoxLingo_Brand_Assets)（含 SVG 源文件、PNG 与多尺寸 `BoxLingo.ico`）。
+应用图标、托盘图标、窗口图标与安装包图标均使用其中的 `BoxLingo.ico`。
+
+调色板：Midnight navy `#0B1026`、Technology blue `#246BDE`、Active green `#00D98B`、Off-white `#F8FAFC`。

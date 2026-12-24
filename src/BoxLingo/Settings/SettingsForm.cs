@@ -1,5 +1,6 @@
 using BoxLingo.Config;
 using BoxLingo.Hotkeys;
+using BoxLingo.App;
 
 namespace BoxLingo.Settings;
 
@@ -21,6 +22,7 @@ public sealed class SettingsForm : Form
         _config = config;
         _isHotkeyAvailable = isHotkeyAvailable;
 
+        Icon = AppIcon.Shared;
         Text = "框译 · 设置";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;

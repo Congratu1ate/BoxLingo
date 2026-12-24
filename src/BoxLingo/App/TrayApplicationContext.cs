@@ -48,7 +48,7 @@ public sealed class TrayApplicationContext : ApplicationContext
 
         var icon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = AppIcon.Shared,
             Text = "框译（BoxLingo）",
             ContextMenuStrip = menu,
             Visible = true,

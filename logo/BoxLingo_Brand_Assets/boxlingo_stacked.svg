@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="460" viewBox="0 0 420 460">
+<g transform="translate(137 28) scale(1.48)"><g>
+<path d="M18 29 L50 12 L80 28 Q84 30 84 36 L84 43 Q84 49 78 52 Q88 57 88 67 Q88 79 75 86 L50 100 L50 79 L68 69 Q72 67 72 63 Q72 59 67 59 L50 69 L50 49 L68 39 L50 29 L29 41 L29 77 L18 71 Z" fill="#246BDE"/>
+<path d="M29 41 L50 29 L68 39 L50 49 L50 69 L29 57 Z" fill="#F8FAFC"/>
+<path d="M29 57 L50 69 L50 92 L29 80 Q25 78 25 73 L25 61 Q25 57 29 57 Z" fill="#00D98B"/>
+</g></g>
+<text x="210" y="340" text-anchor="middle" font-family="Arial, sans-serif" font-size="58" font-weight="700" letter-spacing="-2" fill="#0B1026">BoxLingo</text>
+<text x="210" y="386" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" letter-spacing="3" fill="#64748B">LANGUAGE, UNBOXED.</text>
+</svg>
