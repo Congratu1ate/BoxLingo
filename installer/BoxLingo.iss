@@ -3,7 +3,7 @@
 ;   iscc installer\BoxLingo.iss
 
 #define MyAppName "框译（BoxLingo）"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "Congratu1ate"
 #define MyAppExeName "BoxLingo.exe"
 
