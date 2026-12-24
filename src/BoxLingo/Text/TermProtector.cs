@@ -8,9 +8,9 @@ namespace BoxLingo.Text;
 /// </summary>
 public sealed class TermProtector
 {
-    // 占位符使用私用区字符（U+E000/U+E001），翻译引擎几乎不会改动
-    private const char Open = '\uE000';
-    private const char Close = '\uE001';
+    // 实测有道会破坏私用区字符占位符，改用 ASCII 占位符 [[BL0]]，可原样穿过翻译
+    private const string Prefix = "[[BL";
+    private const string Suffix = "]]";
 
     private static readonly Regex Pattern = new(
         @"[A-Za-z]:\\[^\s""'<>|]+" +
@@ -20,7 +20,7 @@ public sealed class TermProtector
         @"|\b[A-Za-z][A-Za-z0-9]*(?:[a-z][A-Z]|[A-Z][a-z])[A-Za-z0-9]*\b",
         RegexOptions.Compiled);
 
-    private static readonly Regex PlaceholderPattern = new($"\uE000(\\d+)\uE001", RegexOptions.Compiled);
+    private static readonly Regex PlaceholderPattern = new(@"\[\[BL(\d+)\]\]", RegexOptions.Compiled);
 
     public string Protect(string text, out IReadOnlyList<string> terms)
     {
@@ -28,7 +28,7 @@ public sealed class TermProtector
         var protectedText = Pattern.Replace(text, m =>
         {
             list.Add(m.Value);
-            return $"{Open}{list.Count - 1}{Close}";
+            return $"{Prefix}{list.Count - 1}{Suffix}";
         });
         terms = list;
         return protectedText;

@@ -46,4 +46,23 @@ public class TermProtectorTests
         Assert.Equal(text, protectedText);
         Assert.Empty(terms);
     }
+
+    [Fact]
+    public void Protect_UsesAsciiPlaceholder_PreservedByYoudao()
+    {
+        const string text = "error CS0246: The name 'HttpClient' does not exist";
+        var protectedText = Protector.Protect(text, out _);
+
+        Assert.Contains("[[BL0]]", protectedText);
+        Assert.Contains("[[BL1]]", protectedText);
+    }
+
+    [Fact]
+    public void Restore_AfterTranslationWithBrackets()
+    {
+        const string translated = "错误 [[BL0]]：名称“[[BL1]]”不存在";
+        var terms = new[] { "CS0246", "HttpClient" };
+
+        Assert.Equal("错误 CS0246：名称“HttpClient”不存在", TermProtector.Restore(translated, terms));
+    }
 }
