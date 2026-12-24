@@ -3,7 +3,6 @@ using BoxLingo.Config;
 using BoxLingo.Hotkeys;
 using BoxLingo.Ocr;
 using BoxLingo.Platform;
-using BoxLingo.Result;
 using BoxLingo.Settings;
 using BoxLingo.Text;
 using BoxLingo.Translation;
@@ -16,7 +15,6 @@ public sealed class TrayApplicationContext : ApplicationContext
     private readonly HotkeyManager _hotkeyManager = new();
     private readonly NotifyIcon _trayIcon;
     private ITranslator? _translator;
-    private readonly List<TranslationOverlayForm> _openOverlays = new();
     private ToolStripMenuItem? _captureMenuItem;
     private bool _isCapturing;
 
@@ -93,38 +91,13 @@ public sealed class TrayApplicationContext : ApplicationContext
         _isCapturing = true;
         try
         {
-            // 0. 新的截屏开始前，先关掉上一次的译文浮层
-            foreach (var old in _openOverlays.ToArray())
-                old.Close();
-
             // 1. 截全屏 → 框选 → 裁剪
             var virtualScreen = SystemInformation.VirtualScreen;
             using var fullScreen = CaptureService.Capture(virtualScreen);
 
-            using var overlay = new SelectionOverlay(fullScreen);
-            if (overlay.ShowDialog() != DialogResult.OK || !overlay.HasSelection)
-                return;
-
-            using var region = CaptureService.Crop(fullScreen, overlay.SelectedRegion, virtualScreen.Location);
-
-            // 2. 截图已在遮罩内按选区写入剪贴板；仅截图（完成）时直接结束
-            if (!overlay.WantTranslate)
-                return;
-
-            // 3. OCR 识别原文
-            var original = await OcrService.RecognizeAsync(region, _config.SourceLanguage);
-            var cleaned = TextCleaner.Clean(original);
-            if (cleaned.Length == 0)
-            {
-                _trayIcon.ShowBalloonTip(3000, "框译", "未识别到文字。", ToolTipIcon.Info);
-                return;
-            }
-
-            // 4. 翻译（失败降级，仍显示原文）
-            var translated = await TranslateAsync(cleaned);
-
-            // 5. 直接在屏幕上（原选区位置）显示译文，不弹结果窗口
-            ShowTranslationOverlay(translated, overlay.SelectedRegion);
+            // 点「翻译」时由遮罩回调：OCR → 翻译 → 返回译文；遮罩保持打开，可继续调整选区或再次翻译
+            using var overlay = new SelectionOverlay(fullScreen, TranslateRegionAsync);
+            overlay.ShowDialog();
         }
         catch (Exception ex)
         {
@@ -154,15 +127,14 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private void ShowTranslationOverlay(string translated, Rectangle screenRegion)
+    private async Task<string> TranslateRegionAsync(Bitmap bitmap)
     {
-        foreach (var old in _openOverlays.ToArray())
-            old.Close();
+        var original = await OcrService.RecognizeAsync(bitmap, _config.SourceLanguage);
+        var cleaned = TextCleaner.Clean(original);
+        if (cleaned.Length == 0)
+            return "未识别到文字。";
 
-        var overlay = new TranslationOverlayForm(translated, screenRegion);
-        overlay.FormClosed += (_, _) => _openOverlays.Remove(overlay);
-        _openOverlays.Add(overlay);
-        overlay.Show();
+        return await TranslateAsync(cleaned);
     }
 
     private void ShowSettings()
@@ -199,10 +171,6 @@ public sealed class TrayApplicationContext : ApplicationContext
         _hotkeyManager.Dispose();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
-
-        foreach (var form in _openOverlays)
-            form.Dispose();
-        _openOverlays.Clear();
 
         _translator?.Dispose();
 

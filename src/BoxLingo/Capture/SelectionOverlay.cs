@@ -6,7 +6,7 @@ namespace BoxLingo.Capture;
 
 /// <summary>
 /// QQ 风格的框选遮罩：截屏底图 + 选区压暗 + 8 个调整手柄 + 尺寸信息条 + 底部操作栏。
-/// 选区确定后自动写入剪贴板；工具栏可选择「翻译 / 保存 / 复制 / 取消 / 完成」。
+/// 选区确定后自动写入剪贴板；点「翻译」后在选区旁弹出译文面板，遮罩保持打开。
 /// </summary>
 public sealed class SelectionOverlay : Form
 {
@@ -21,9 +21,12 @@ public sealed class SelectionOverlay : Form
     private static readonly Color AccentColor = Color.FromArgb(255, 0, 120, 215);
     private static readonly Color TextColor = Color.FromArgb(255, 245, 247, 250);
     private static readonly Color HintColor = Color.FromArgb(255, 230, 234, 240);
+    private static readonly Color TranslationPanelColor = Color.FromArgb(238, 20, 26, 38);
+    private static readonly Color TranslationTextColor = Color.FromArgb(255, 245, 248, 252);
 
     private static readonly Font UiFont = new("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
     private static readonly Font HintFont = new("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
+    private static readonly Font TranslationFont = new("Microsoft YaHei UI", 11.5f, FontStyle.Regular, GraphicsUnit.Point);
 
     private static readonly ToolAction[] Tools =
     {
@@ -33,6 +36,7 @@ public sealed class SelectionOverlay : Form
     private static readonly string[] ToolLabels = { "翻译", "保存", "复制", "取消", "完成" };
 
     private readonly Bitmap _screenshot;
+    private readonly Func<Bitmap, Task<string>>? _translateAsync;
 
     private Rectangle _selection = Rectangle.Empty;
     private DragMode _mode = DragMode.None;
@@ -44,17 +48,19 @@ public sealed class SelectionOverlay : Form
     private int _pressedButton = -1;
     private string _status = "";
 
+    private bool _isTranslating;
+    private string _translationText = "";
+    private int _translateVersion;
+
     /// <summary>选中的区域（屏幕物理坐标）。</summary>
     public Rectangle SelectedRegion { get; private set; }
 
     public bool HasSelection => _selection.Width > 0 && _selection.Height > 0;
 
-    /// <summary>用户点击了「翻译」按钮（或 Ctrl+Enter）。</summary>
-    public bool WantTranslate { get; private set; }
-
-    public SelectionOverlay(Bitmap screenshot)
+    public SelectionOverlay(Bitmap screenshot, Func<Bitmap, Task<string>>? translateAsync = null)
     {
         _screenshot = screenshot;
+        _translateAsync = translateAsync;
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -145,11 +151,23 @@ public sealed class SelectionOverlay : Form
         return -1;
     }
 
+    private bool InTranslationPanel(Point p)
+    {
+        if (string.IsNullOrEmpty(_translationText) || !HasSelection) return false;
+        return GetTranslationPanelRect().Contains(p);
+    }
+
     private void UpdateCursor(Point p)
     {
         if (HitButton(p) >= 0)
         {
             Cursor = Cursors.Hand;
+            return;
+        }
+
+        if (InTranslationPanel(p))
+        {
+            Cursor = Cursors.Default;
             return;
         }
 
@@ -185,6 +203,12 @@ public sealed class SelectionOverlay : Form
                 return;
             }
 
+            if (InTranslationPanel(e.Location))
+            {
+                base.OnMouseDown(e);
+                return;
+            }
+
             var handle = HitHandle(e.Location);
             if (handle >= 0)
             {
@@ -204,6 +228,7 @@ public sealed class SelectionOverlay : Form
                 _mode = DragMode.Creating;
                 _dragStart = e.Location;
                 _selection = new Rectangle(e.Location, Size.Empty);
+                ClearTranslation();
                 _status = "";
                 _hoverButton = -1;
             }
@@ -228,8 +253,7 @@ public sealed class SelectionOverlay : Form
         }
         else if (_mode == DragMode.Creating)
         {
-            _selection = NormalizeRect(_dragStart, e.Location);
-            Invalidate();
+            SetSelection(NormalizeRect(_dragStart, e.Location));
         }
         else if (_mode == DragMode.Moving)
         {
@@ -237,13 +261,11 @@ public sealed class SelectionOverlay : Form
             var dy = e.Y - _dragStart.Y;
             var x = Math.Clamp(_dragStartRect.X + dx, 0, Math.Max(0, ClientSize.Width - _dragStartRect.Width));
             var y = Math.Clamp(_dragStartRect.Y + dy, 0, Math.Max(0, ClientSize.Height - _dragStartRect.Height));
-            _selection = new Rectangle(x, y, _dragStartRect.Width, _dragStartRect.Height);
-            Invalidate();
+            SetSelection(new Rectangle(x, y, _dragStartRect.Width, _dragStartRect.Height));
         }
         else if (_mode == DragMode.Resizing)
         {
-            _selection = ResizeFromHandle(_dragStartRect, _handleIndex, e.X - _dragStart.X, e.Y - _dragStart.Y);
-            Invalidate();
+            SetSelection(ResizeFromHandle(_dragStartRect, _handleIndex, e.X - _dragStart.X, e.Y - _dragStart.Y));
         }
 
         base.OnMouseMove(e);
@@ -270,6 +292,7 @@ public sealed class SelectionOverlay : Form
                 if (_selection.Width < 2 || _selection.Height < 2)
                 {
                     _selection = Rectangle.Empty;
+                    ClearTranslation();
                     _status = "";
                 }
                 else
@@ -294,8 +317,9 @@ public sealed class SelectionOverlay : Form
         if (e.KeyCode == Keys.Enter && HasSelection)
         {
             if (e.Control)
-                WantTranslate = true;
-            Finish();
+                _ = RequestTranslationAsync();
+            else
+                Finish();
             return;
         }
 
@@ -307,6 +331,14 @@ public sealed class SelectionOverlay : Form
         }
 
         base.OnKeyDown(e);
+    }
+
+    private void SetSelection(Rectangle rect)
+    {
+        if (rect == _selection) return;
+        _selection = rect;
+        ClearTranslation();
+        Invalidate();
     }
 
     private Rectangle ResizeFromHandle(Rectangle start, int handle, int dx, int dy)
@@ -344,8 +376,7 @@ public sealed class SelectionOverlay : Form
         switch (Tools[index])
         {
             case ToolAction.Translate:
-                WantTranslate = true;
-                Finish();
+                _ = RequestTranslationAsync();
                 break;
             case ToolAction.Confirm:
                 Finish();
@@ -370,6 +401,145 @@ public sealed class SelectionOverlay : Form
         DialogResult = DialogResult.OK;
         Close();
     }
+
+    // ---------- 翻译（遮罩保持打开，结果面板显示在选区旁） ----------
+
+    private async Task RequestTranslationAsync()
+    {
+        if (!HasSelection || _isTranslating)
+            return;
+
+        if (_translateAsync is null)
+        {
+            _translationText = "翻译不可用。";
+            Invalidate();
+            return;
+        }
+
+        _isTranslating = true;
+        var version = ++_translateVersion;
+        _translationText = "翻译中…";
+        Invalidate();
+
+        try
+        {
+            using var cropped = CropSelection();
+            var result = await _translateAsync(cropped);
+            if (version == _translateVersion)
+                _translationText = result;
+        }
+        catch (Exception ex)
+        {
+            if (version == _translateVersion)
+                _translationText = "翻译失败：" + ex.Message;
+        }
+        finally
+        {
+            if (version == _translateVersion)
+                _isTranslating = false;
+            Invalidate();
+        }
+    }
+
+    private void ClearTranslation()
+    {
+        _translateVersion++;
+        _isTranslating = false;
+        _translationText = "";
+    }
+
+    /// <summary>
+    /// 译文面板位置：优先选区右侧，其次左侧；左右都放不下时上下二选一（空间更大的一侧）；
+    /// 四周都没空间（如全屏选区）时退回到选区内部左上角。
+    /// </summary>
+    private Rectangle GetTranslationPanelRect()
+    {
+        if (string.IsNullOrEmpty(_translationText) || !HasSelection)
+            return Rectangle.Empty;
+
+        var origin = SystemInformation.VirtualScreen.Location;
+        var sel = ToScreen(_selection);
+        var area = Screen.FromRectangle(sel).WorkingArea;
+        var areaClient = new Rectangle(area.Left - origin.X, area.Top - origin.Y, area.Width, area.Height);
+
+        var gap = Si(10);
+        var pad = Si(14);
+        var width = Math.Min(Si(320), Math.Max(Si(160), areaClient.Width - gap * 2));
+
+        const TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding;
+        var measured = TextRenderer.MeasureText(_translationText, TranslationFont,
+            new Size(Math.Max(1, width - pad * 2), 0), flags);
+        var height = Math.Max(Si(60), measured.Height + pad * 2);
+
+        var rightSpace = areaClient.Right - (_selection.Right + gap);
+        var leftSpace = (_selection.Left - gap) - areaClient.Left;
+        var topSpace = (_selection.Top - gap) - areaClient.Top;
+        var bottomSpace = areaClient.Bottom - (_selection.Bottom + gap);
+
+        int x, y;
+
+        if (rightSpace >= width)
+        {
+            x = _selection.Right + gap;
+            y = _selection.Top;
+        }
+        else if (leftSpace >= width)
+        {
+            x = _selection.Left - gap - width;
+            y = _selection.Top;
+        }
+        else if (topSpace >= Si(40) || bottomSpace >= Si(40))
+        {
+            // 左右都狭窄 → 上下二选一（空间更大的一侧）
+            if (bottomSpace >= topSpace)
+            {
+                x = _selection.Left;
+                y = _selection.Bottom + gap;
+                height = Math.Min(height, Math.Max(Si(40), bottomSpace));
+            }
+            else
+            {
+                x = _selection.Left;
+                height = Math.Min(height, Math.Max(Si(40), topSpace));
+                y = _selection.Top - gap - height;
+            }
+        }
+        else
+        {
+            // 四周都没有空间：退回选区内部左上角
+            x = _selection.Left + gap;
+            y = _selection.Top + gap;
+            width = Math.Min(width, Math.Max(Si(120), _selection.Width - gap * 2));
+            height = Math.Min(height, Math.Max(Si(60), _selection.Height - gap * 2));
+        }
+
+        x = Math.Clamp(x, areaClient.Left, Math.Max(areaClient.Left, areaClient.Right - width));
+        y = Math.Clamp(y, areaClient.Top, Math.Max(areaClient.Top, areaClient.Bottom - height));
+
+        return new Rectangle(x, y, width, height);
+    }
+
+    private void DrawTranslationPanel(Graphics g)
+    {
+        if (string.IsNullOrEmpty(_translationText) || !HasSelection)
+            return;
+
+        var rect = GetTranslationPanelRect();
+        if (rect.IsEmpty) return;
+
+        var pad = Si(14);
+        using var path = RoundRect(rect, Si(10));
+        using var bg = new SolidBrush(TranslationPanelColor);
+        g.FillPath(bg, path);
+        using var border = new Pen(Color.FromArgb(140, 110, 160, 255), Sc(1f));
+        g.DrawPath(border, path);
+
+        var textRect = new Rectangle(rect.Left + pad, rect.Top + pad, rect.Width - pad * 2, rect.Height - pad * 2);
+        TextRenderer.DrawText(g, _translationText, TranslationFont, textRect, TranslationTextColor,
+            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+    }
+
+    // ---------- 剪贴板 / 保存 ----------
 
     private void CopySelectionToClipboard()
     {
@@ -466,6 +636,7 @@ public sealed class SelectionOverlay : Form
         using (var pen = new Pen(BorderColor, Sc(1.5f)))
             g.DrawRectangle(pen, r);
 
+        DrawTranslationPanel(g);
         DrawHandles(g, r);
         DrawInfoBar(g);
         DrawToolbar(g);
@@ -475,7 +646,7 @@ public sealed class SelectionOverlay : Form
 
     private void DrawHint(Graphics g)
     {
-        const string hint = "拖动鼠标框选区域 · Esc 取消 · Enter 完成 · Ctrl+Enter 翻译";
+        const string hint = "拖动鼠标框选区域 · Esc 取消 · Enter 完成 · 点「翻译」在旁侧显示译文";
         var size = TextRenderer.MeasureText(hint, HintFont);
         var w = size.Width + Si(28);
         var h = size.Height + Si(14);
