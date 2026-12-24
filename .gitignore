@@ -3,6 +3,7 @@
 [Oo]bj/
 out/
 publish/
+installer/Output/
 
 # Visual Studio
 .vs/

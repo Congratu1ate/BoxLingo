@@ -30,8 +30,20 @@ jobs:
       - name: Publish (win-x64)
         run: dotnet publish src/BoxLingo/BoxLingo.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
 
-      - name: Upload artifact
+      - name: Upload portable exe
         uses: actions/upload-artifact@v4
         with:
           name: BoxLingo-win-x64
           path: publish/win-x64/BoxLingo.exe
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        run: iscc installer/BoxLingo.iss
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: BoxLingo-Setup
+          path: installer/Output/BoxLingo-Setup-*.exe
