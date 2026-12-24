@@ -17,6 +17,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     private readonly NotifyIcon _trayIcon;
     private ITranslator? _translator;
     private readonly List<ResultForm> _openResults = new();
+    private ToolStripMenuItem? _captureMenuItem;
     private bool _isCapturing;
 
     public TrayApplicationContext(AppConfig config)
@@ -25,14 +26,22 @@ public sealed class TrayApplicationContext : ApplicationContext
         _translator = TranslatorFactory.Create(config);
         _trayIcon = BuildTrayIcon();
         _hotkeyManager.Pressed += TriggerCapture;
-        RegisterHotkey();
+        var registered = RegisterHotkey();
         CheckOcrAvailability();
+
+        if (registered)
+        {
+            _trayIcon.ShowBalloonTip(3000, "框译",
+                $"已启动，按 {_config.Hotkey} 开始截屏；右键托盘图标可进入设置。", ToolTipIcon.Info);
+        }
     }
 
     private NotifyIcon BuildTrayIcon()
     {
         var menu = new ContextMenuStrip();
-        menu.Items.Add("截屏翻译", null, (_, _) => TriggerCapture());
+        _captureMenuItem = new ToolStripMenuItem($"截屏翻译（{_config.Hotkey}）");
+        _captureMenuItem.Click += (_, _) => TriggerCapture();
+        menu.Items.Add(_captureMenuItem);
         menu.Items.Add("设置", null, (_, _) => ShowSettings());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitThread());
@@ -48,13 +57,18 @@ public sealed class TrayApplicationContext : ApplicationContext
         return icon;
     }
 
-    private void RegisterHotkey()
+    private bool RegisterHotkey()
     {
         if (!Hotkey.TryParse(_config.Hotkey, out var hotkey))
             hotkey = new Hotkey(HotkeyModifiers.Control | HotkeyModifiers.Alt, Keys.T);
 
-        if (!_hotkeyManager.Register(hotkey))
-            _trayIcon.ShowBalloonTip(4000, "框译", "全局快捷键注册失败，可能已被其它程序占用。", ToolTipIcon.Warning);
+        if (_hotkeyManager.Register(hotkey))
+            return true;
+
+        _trayIcon.ShowBalloonTip(4000, "框译",
+            $"全局快捷键 {hotkey} 注册失败，可能已被其它程序占用。请右键托盘图标 → 设置 中更换。",
+            ToolTipIcon.Warning);
+        return false;
     }
 
     private void CheckOcrAvailability()
@@ -83,7 +97,7 @@ public sealed class TrayApplicationContext : ApplicationContext
             var virtualScreen = SystemInformation.VirtualScreen;
             using var fullScreen = CaptureService.Capture(virtualScreen);
 
-            using var overlay = new SelectionOverlay();
+            using var overlay = new SelectionOverlay(fullScreen);
             if (overlay.ShowDialog() != DialogResult.OK || !overlay.HasSelection)
                 return;
 
@@ -142,15 +156,31 @@ public sealed class TrayApplicationContext : ApplicationContext
 
     private void ShowSettings()
     {
+        var previousHotkey = _config.Hotkey;
         using var form = new SettingsForm(_config, h => _hotkeyManager.IsAvailable(h));
         if (form.ShowDialog() != DialogResult.OK)
             return;
 
         ConfigStore.Save(ConfigStore.DefaultPath, _config);
-        RegisterHotkey();
+        var registered = RegisterHotkey();
+        if (!registered)
+        {
+            // 新快捷键注册失败时回滚，避免把原本可用的快捷键弄丢
+            _config.Hotkey = previousHotkey;
+            ConfigStore.Save(ConfigStore.DefaultPath, _config);
+            RegisterHotkey();
+            _trayIcon.ShowBalloonTip(4000, "框译", $"新快捷键注册失败，已恢复为 {previousHotkey}。", ToolTipIcon.Warning);
+        }
+
+        if (_captureMenuItem is not null)
+            _captureMenuItem.Text = $"截屏翻译（{_config.Hotkey}）";
+
         _translator?.Dispose();
         _translator = TranslatorFactory.Create(_config);
         AutoStart.SetEnabled(_config.AutoStart);
+
+        if (registered)
+            _trayIcon.ShowBalloonTip(3000, "框译", $"设置已保存，当前快捷键：{_config.Hotkey}", ToolTipIcon.Info);
     }
 
     protected override void ExitThreadCore()
