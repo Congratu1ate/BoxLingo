@@ -12,6 +12,10 @@ public static class TranslatorFactory
             return null;
         }
 
-        return new BaiduTranslator(config.TranslationAppId, config.TranslationApiKey);
+        return config.TranslationProvider switch
+        {
+            "baidu" => new BaiduTranslator(config.TranslationAppId, config.TranslationApiKey),
+            _ => new YoudaoTranslator(config.TranslationAppId, config.TranslationApiKey),
+        };
     }
 }

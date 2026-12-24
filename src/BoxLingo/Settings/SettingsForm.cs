@@ -9,6 +9,7 @@ public sealed class SettingsForm : Form
     private readonly Func<Hotkey, bool> _isHotkeyAvailable;
 
     private readonly TextBox _hotkeyBox;
+    private readonly ComboBox _providerBox;
     private readonly TextBox _appIdBox;
     private readonly TextBox _apiKeyBox;
     private readonly CheckBox _autoStartBox;
@@ -38,9 +39,10 @@ public sealed class SettingsForm : Form
         hotkeyPanel.Controls.Add(_hotkeyBox);
         hotkeyPanel.Controls.Add(_captureButton);
 
-        var providerBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280 };
-        providerBox.Items.Add("百度翻译");
-        providerBox.SelectedIndex = 0;
+        _providerBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280 };
+        _providerBox.Items.Add("有道翻译");
+        _providerBox.Items.Add("百度翻译");
+        _providerBox.SelectedIndex = config.TranslationProvider == "baidu" ? 1 : 0;
 
         _appIdBox = new TextBox { Text = config.TranslationAppId, Width = 280 };
         _apiKeyBox = new TextBox { Text = config.TranslationApiKey, Width = 280, UseSystemPasswordChar = true };
@@ -72,8 +74,8 @@ public sealed class SettingsForm : Form
             table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         AddRow(table, 0, "快捷键", hotkeyPanel);
-        AddRow(table, 1, "翻译接口", providerBox);
-        AddRow(table, 2, "APP ID", _appIdBox);
+        AddRow(table, 1, "翻译接口", _providerBox);
+        AddRow(table, 2, "APP Key", _appIdBox);
         AddRow(table, 3, "密钥", _apiKeyBox);
         AddRow(table, 4, "启动", _autoStartBox);
         table.Controls.Add(buttonPanel, 1, 5);
@@ -146,6 +148,7 @@ public sealed class SettingsForm : Form
         }
 
         _config.Hotkey = hotkey.ToString();
+        _config.TranslationProvider = _providerBox.SelectedIndex == 1 ? "baidu" : "youdao";
         _config.TranslationAppId = _appIdBox.Text.Trim();
         _config.TranslationApiKey = _apiKeyBox.Text.Trim();
         _config.AutoStart = _autoStartBox.Checked;

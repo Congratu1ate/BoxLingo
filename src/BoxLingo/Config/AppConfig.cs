@@ -10,10 +10,11 @@ public sealed class AppConfig
 
     public string TargetLanguage { get; set; } = "zh";
 
-    public string TranslationProvider { get; set; } = "baidu";
+    public string TranslationProvider { get; set; } = "youdao";
 
+    /// <summary>应用 ID/Key（有道 appKey / 百度 appid）。</summary>
     public string TranslationAppId { get; set; } = "";
 
-    /// <summary>翻译接口密钥。后续版本使用 DPAPI 加密存储。</summary>
+    /// <summary>应用密钥（有道 appSecret / 百度密钥）。DPAPI 加密存储。</summary>
     public string TranslationApiKey { get; set; } = "";
 }

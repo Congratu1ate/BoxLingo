@@ -7,13 +7,13 @@ Windows 桌面端轻量级截屏翻译工具 —— 按快捷键 → 框选区�
 ## 当前进度
 
 - [x] 第 1 周：托盘常驻、全局快捷键（默认 `Ctrl+Alt+T`）、框选截屏
-- [x] 第 2 周：OCR（`Windows.Media.Ocr`）+ 翻译接口（百度）+ 完整链路
+- [x] 第 2 周：OCR（`Windows.Media.Ocr`）+ 翻译接口（有道，可选百度）+ 完整链路
 - [x] 第 3 周：悬浮结果窗、设置界面、术语保护、DPAPI 密钥加密、开机自启
 - [x] 第 4 周：Release 构建、内存基线、自包含打包、CI、安装脚本
 
 ## 技术栈
 
-C# / .NET 10 / WinForms；全局快捷键 `RegisterHotKey`；截屏 `CopyFromScreen`；OCR `Windows.Media.Ocr`；翻译百度 API；密钥 DPAPI 加密。
+C# / .NET 10 / WinForms；全局快捷键 `RegisterHotKey`；截屏 `CopyFromScreen`；OCR `Windows.Media.Ocr`；翻译有道 API（可选百度）；密钥 DPAPI 加密。
 
 ## 目录结构
 
