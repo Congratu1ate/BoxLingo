@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <!-- 第 2 周接入 Windows.Media.Ocr 时改为 net10.0-windows10.0.19041.0 -->
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- windows10.0.19041.0：引入 Windows SDK 投影，供 Windows.Media.Ocr 使用 -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>

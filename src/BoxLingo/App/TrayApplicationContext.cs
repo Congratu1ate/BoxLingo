@@ -1,6 +1,10 @@
 using BoxLingo.Capture;
 using BoxLingo.Config;
 using BoxLingo.Hotkeys;
+using BoxLingo.Ocr;
+using BoxLingo.Result;
+using BoxLingo.Text;
+using BoxLingo.Translation;
 
 namespace BoxLingo.App;
 
@@ -9,20 +13,24 @@ public sealed class TrayApplicationContext : ApplicationContext
     private readonly AppConfig _config;
     private readonly HotkeyManager _hotkeyManager = new();
     private readonly NotifyIcon _trayIcon;
+    private readonly ITranslator? _translator;
+    private readonly List<ResultForm> _openResults = new();
     private bool _isCapturing;
 
     public TrayApplicationContext(AppConfig config)
     {
         _config = config;
+        _translator = TranslatorFactory.Create(config);
         _trayIcon = BuildTrayIcon();
-        _hotkeyManager.Pressed += OnHotkeyPressed;
+        _hotkeyManager.Pressed += TriggerCapture;
         RegisterHotkey();
+        CheckOcrAvailability();
     }
 
     private NotifyIcon BuildTrayIcon()
     {
         var menu = new ContextMenuStrip();
-        menu.Items.Add("截屏翻译", null, (_, _) => Capture());
+        menu.Items.Add("截屏翻译", null, (_, _) => TriggerCapture());
         menu.Items.Add("设置", null, (_, _) => ShowSettingsStub());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitThread());
@@ -34,7 +42,7 @@ public sealed class TrayApplicationContext : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true,
         };
-        icon.DoubleClick += (_, _) => Capture();
+        icon.DoubleClick += (_, _) => TriggerCapture();
         return icon;
     }
 
@@ -44,14 +52,24 @@ public sealed class TrayApplicationContext : ApplicationContext
             hotkey = new Hotkey(HotkeyModifiers.Control | HotkeyModifiers.Alt, Keys.T);
 
         if (!_hotkeyManager.Register(hotkey))
-        {
             _trayIcon.ShowBalloonTip(4000, "框译", "全局快捷键注册失败，可能已被其它程序占用。", ToolTipIcon.Warning);
+    }
+
+    private void CheckOcrAvailability()
+    {
+        var available = OcrService.GetAvailableLanguages();
+        if (available.Count == 0 ||
+            !available.Any(l => l.StartsWith(_config.SourceLanguage, StringComparison.OrdinalIgnoreCase)))
+        {
+            _trayIcon.ShowBalloonTip(5000, "框译",
+                $"未检测到 {_config.SourceLanguage} 的 OCR 语言包，识别可能失败。请在“设置 → 时间和语言”中安装。",
+                ToolTipIcon.Warning);
         }
     }
 
-    private void OnHotkeyPressed() => Capture();
+    private async void TriggerCapture() => await CaptureAsync();
 
-    private void Capture()
+    private async Task CaptureAsync()
     {
         if (_isCapturing)
             return;
@@ -59,7 +77,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         _isCapturing = true;
         try
         {
-            // 先抓全屏，再让用户框选，最后从全屏图裁剪，避免遮罩层被拍进结果
+            // 1. 截全屏 → 框选 → 裁剪
             var virtualScreen = SystemInformation.VirtualScreen;
             using var fullScreen = CaptureService.Capture(virtualScreen);
 
@@ -68,11 +86,25 @@ public sealed class TrayApplicationContext : ApplicationContext
                 return;
 
             using var region = CaptureService.Crop(fullScreen, overlay.SelectedRegion, virtualScreen.Location);
-            ShowPreview(region);
+
+            // 2. OCR 识别原文
+            var original = await OcrService.RecognizeAsync(region, _config.SourceLanguage);
+            var cleaned = TextCleaner.Clean(original);
+            if (cleaned.Length == 0)
+            {
+                _trayIcon.ShowBalloonTip(3000, "框译", "未识别到文字。", ToolTipIcon.Info);
+                return;
+            }
+
+            // 3. 翻译（失败降级，仍显示原文）
+            var translated = await TranslateAsync(cleaned);
+
+            // 4. 展示结果
+            ShowResult(cleaned, translated);
         }
         catch (Exception ex)
         {
-            _trayIcon.ShowBalloonTip(4000, "框译", $"截图失败：{ex.Message}", ToolTipIcon.Error);
+            _trayIcon.ShowBalloonTip(5000, "框译", $"处理失败：{ex.Message}", ToolTipIcon.Error);
         }
         finally
         {
@@ -80,10 +112,30 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private static void ShowPreview(Bitmap bitmap)
+    private async Task<string> TranslateAsync(string cleaned)
     {
-        using var form = new PreviewForm(bitmap);
-        form.ShowDialog();
+        if (_translator is null)
+            return "（未配置翻译密钥，仅显示识别原文。）";
+
+        try
+        {
+            var protector = new TermProtector();
+            var protectedText = protector.Protect(cleaned, out var terms);
+            var translated = await _translator.TranslateAsync(protectedText, _config.SourceLanguage, _config.TargetLanguage);
+            return TermProtector.Restore(translated, terms);
+        }
+        catch (Exception ex)
+        {
+            return $"（翻译失败：{ex.Message}）";
+        }
+    }
+
+    private void ShowResult(string original, string translated)
+    {
+        var form = new ResultForm(original, translated);
+        form.FormClosed += (_, _) => _openResults.Remove(form);
+        _openResults.Add(form);
+        form.Show();
     }
 
     private void ShowSettingsStub()
@@ -96,6 +148,13 @@ public sealed class TrayApplicationContext : ApplicationContext
         _hotkeyManager.Dispose();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+
+        foreach (var form in _openResults)
+            form.Dispose();
+        _openResults.Clear();
+
+        _translator?.Dispose();
+
         base.ExitThreadCore();
     }
 }
