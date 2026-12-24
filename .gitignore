@@ -1,0 +1,30 @@
+# Build results
+[Bb]in/
+[Oo]bj/
+out/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Rider
+.idea/
+
+# Test results
+[Tt]est[Rr]esults/
+*.trx
+coverage/
+
+# NuGet
+*.nupkg
+packages/
+
+# dotnet
+*.binlog
+
+# OS
+Thumbs.db
+.DS_Store
