@@ -2,7 +2,9 @@ using BoxLingo.Capture;
 using BoxLingo.Config;
 using BoxLingo.Hotkeys;
 using BoxLingo.Ocr;
+using BoxLingo.Platform;
 using BoxLingo.Result;
+using BoxLingo.Settings;
 using BoxLingo.Text;
 using BoxLingo.Translation;
 
@@ -13,7 +15,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     private readonly AppConfig _config;
     private readonly HotkeyManager _hotkeyManager = new();
     private readonly NotifyIcon _trayIcon;
-    private readonly ITranslator? _translator;
+    private ITranslator? _translator;
     private readonly List<ResultForm> _openResults = new();
     private bool _isCapturing;
 
@@ -31,7 +33,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("截屏翻译", null, (_, _) => TriggerCapture());
-        menu.Items.Add("设置", null, (_, _) => ShowSettingsStub());
+        menu.Items.Add("设置", null, (_, _) => ShowSettings());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitThread());
 
@@ -138,9 +140,17 @@ public sealed class TrayApplicationContext : ApplicationContext
         form.Show();
     }
 
-    private void ShowSettingsStub()
+    private void ShowSettings()
     {
-        _trayIcon.ShowBalloonTip(3000, "框译", "设置界面将在后续版本提供。", ToolTipIcon.Info);
+        using var form = new SettingsForm(_config, h => _hotkeyManager.IsAvailable(h));
+        if (form.ShowDialog() != DialogResult.OK)
+            return;
+
+        ConfigStore.Save(ConfigStore.DefaultPath, _config);
+        RegisterHotkey();
+        _translator?.Dispose();
+        _translator = TranslatorFactory.Create(_config);
+        AutoStart.SetEnabled(_config.AutoStart);
     }
 
     protected override void ExitThreadCore()

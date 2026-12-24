@@ -22,7 +22,9 @@ public static class ConfigStore
             if (File.Exists(path))
             {
                 var json = File.ReadAllText(path);
-                return JsonSerializer.Deserialize<AppConfig>(json, Options) ?? new AppConfig();
+                var config = JsonSerializer.Deserialize<AppConfig>(json, Options) ?? new AppConfig();
+                config.TranslationApiKey = DpapiProtector.Unprotect(config.TranslationApiKey);
+                return config;
             }
         }
         catch
@@ -39,7 +41,18 @@ public static class ConfigStore
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        var json = JsonSerializer.Serialize(config, Options);
+        var toSave = new AppConfig
+        {
+            Hotkey = config.Hotkey,
+            AutoStart = config.AutoStart,
+            SourceLanguage = config.SourceLanguage,
+            TargetLanguage = config.TargetLanguage,
+            TranslationProvider = config.TranslationProvider,
+            TranslationAppId = config.TranslationAppId,
+            TranslationApiKey = DpapiProtector.Protect(config.TranslationApiKey),
+        };
+
+        var json = JsonSerializer.Serialize(toSave, Options);
         File.WriteAllText(path, json);
     }
 }
