@@ -16,7 +16,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     private readonly HotkeyManager _hotkeyManager = new();
     private readonly NotifyIcon _trayIcon;
     private ITranslator? _translator;
-    private readonly List<ResultForm> _openResults = new();
+    private readonly List<TranslationOverlayForm> _openOverlays = new();
     private ToolStripMenuItem? _captureMenuItem;
     private bool _isCapturing;
 
@@ -93,6 +93,10 @@ public sealed class TrayApplicationContext : ApplicationContext
         _isCapturing = true;
         try
         {
+            // 0. 新的截屏开始前，先关掉上一次的译文浮层
+            foreach (var old in _openOverlays.ToArray())
+                old.Close();
+
             // 1. 截全屏 → 框选 → 裁剪
             var virtualScreen = SystemInformation.VirtualScreen;
             using var fullScreen = CaptureService.Capture(virtualScreen);
@@ -119,8 +123,8 @@ public sealed class TrayApplicationContext : ApplicationContext
             // 4. 翻译（失败降级，仍显示原文）
             var translated = await TranslateAsync(cleaned);
 
-            // 5. 展示结果
-            ShowResult(cleaned, translated);
+            // 5. 直接在屏幕上（原选区位置）显示译文，不弹结果窗口
+            ShowTranslationOverlay(translated, overlay.SelectedRegion);
         }
         catch (Exception ex)
         {
@@ -150,12 +154,15 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    private void ShowResult(string original, string translated)
+    private void ShowTranslationOverlay(string translated, Rectangle screenRegion)
     {
-        var form = new ResultForm(original, translated);
-        form.FormClosed += (_, _) => _openResults.Remove(form);
-        _openResults.Add(form);
-        form.Show();
+        foreach (var old in _openOverlays.ToArray())
+            old.Close();
+
+        var overlay = new TranslationOverlayForm(translated, screenRegion);
+        overlay.FormClosed += (_, _) => _openOverlays.Remove(overlay);
+        _openOverlays.Add(overlay);
+        overlay.Show();
     }
 
     private void ShowSettings()
@@ -193,9 +200,9 @@ public sealed class TrayApplicationContext : ApplicationContext
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
 
-        foreach (var form in _openResults)
+        foreach (var form in _openOverlays)
             form.Dispose();
-        _openResults.Clear();
+        _openOverlays.Clear();
 
         _translator?.Dispose();
 
