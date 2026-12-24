@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using BoxLingo.Capture;
 using BoxLingo.Config;
 using BoxLingo.Hotkeys;
@@ -104,19 +103,11 @@ public sealed class TrayApplicationContext : ApplicationContext
 
             using var region = CaptureService.Crop(fullScreen, overlay.SelectedRegion, virtualScreen.Location);
 
-            // 2. 截图直接写入剪贴板
-            var copied = TryCopyImageToClipboard(region);
-            if (!copied)
-                _trayIcon.ShowBalloonTip(4000, "框译", "截图已生成，但写入剪贴板失败。", ToolTipIcon.Warning);
+            // 2. 截图已在遮罩内按选区写入剪贴板；仅截图（完成）时直接结束
+            if (!overlay.WantTranslate)
+                return;
 
-            // 3. 由用户决定是否翻译；仅截图则直接结束（截图已在剪贴板）
-            using (var prompt = new CapturePromptForm(overlay.SelectedRegion, copied))
-            {
-                if (prompt.ShowDialog() != DialogResult.OK)
-                    return;
-            }
-
-            // 4. OCR 识别原文
+            // 3. OCR 识别原文
             var original = await OcrService.RecognizeAsync(region, _config.SourceLanguage);
             var cleaned = TextCleaner.Clean(original);
             if (cleaned.Length == 0)
@@ -125,10 +116,10 @@ public sealed class TrayApplicationContext : ApplicationContext
                 return;
             }
 
-            // 5. 翻译（失败降级，仍显示原文）
+            // 4. 翻译（失败降级，仍显示原文）
             var translated = await TranslateAsync(cleaned);
 
-            // 6. 展示结果
+            // 5. 展示结果
             ShowResult(cleaned, translated);
         }
         catch (Exception ex)
@@ -139,24 +130,6 @@ public sealed class TrayApplicationContext : ApplicationContext
         {
             _isCapturing = false;
         }
-    }
-
-    private static bool TryCopyImageToClipboard(Bitmap bitmap)
-    {
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                Clipboard.SetImage(bitmap);
-                return true;
-            }
-            catch (ExternalException)
-            {
-                Thread.Sleep(60);
-            }
-        }
-
-        return false;
     }
 
     private async Task<string> TranslateAsync(string cleaned)
