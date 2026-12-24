@@ -21,7 +21,7 @@ public sealed class SelectionOverlay : Form
     private static readonly Color AccentColor = Color.FromArgb(255, 0, 120, 215);
     private static readonly Color TextColor = Color.FromArgb(255, 245, 247, 250);
     private static readonly Color HintColor = Color.FromArgb(255, 230, 234, 240);
-    private static readonly Color TranslationPanelColor = Color.FromArgb(238, 20, 26, 38);
+    private static readonly Color TranslationPanelColor = Color.FromArgb(255, 20, 26, 38);
     private static readonly Color TranslationTextColor = Color.FromArgb(255, 245, 248, 252);
 
     private static readonly Font UiFont = new("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
@@ -51,6 +51,7 @@ public sealed class SelectionOverlay : Form
     private bool _isTranslating;
     private string _translationText = "";
     private int _translateVersion;
+    private readonly TextBox _translationBox;
 
     /// <summary>选中的区域（屏幕物理坐标）。</summary>
     public Rectangle SelectedRegion { get; private set; }
@@ -71,6 +72,22 @@ public sealed class SelectionOverlay : Form
         Cursor = Cursors.Cross;
         DoubleBuffered = true;
         KeyPreview = true;
+
+        _translationBox = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            BorderStyle = BorderStyle.None,
+            WordWrap = true,
+            BackColor = TranslationPanelColor,
+            ForeColor = TranslationTextColor,
+            Font = TranslationFont,
+            Visible = false,
+            TabStop = true,
+            ShortcutsEnabled = true,
+            Cursor = Cursors.IBeam,
+        };
+        Controls.Add(_translationBox);
     }
 
     // ---------- 尺寸换算 ----------
@@ -314,7 +331,9 @@ public sealed class SelectionOverlay : Form
             return;
         }
 
-        if (e.KeyCode == Keys.Enter && HasSelection)
+        var editing = ActiveControl == _translationBox;
+
+        if (!editing && e.KeyCode == Keys.Enter && HasSelection)
         {
             if (e.Control)
                 _ = RequestTranslationAsync();
@@ -323,7 +342,7 @@ public sealed class SelectionOverlay : Form
             return;
         }
 
-        if (e.Control && e.KeyCode == Keys.C && HasSelection)
+        if (!editing && e.Control && e.KeyCode == Keys.C && HasSelection)
         {
             CopySelectionToClipboard();
             Invalidate();
@@ -419,6 +438,7 @@ public sealed class SelectionOverlay : Form
         _isTranslating = true;
         var version = ++_translateVersion;
         _translationText = "翻译中…";
+        UpdateTranslationBox();
         Invalidate();
 
         try
@@ -437,6 +457,7 @@ public sealed class SelectionOverlay : Form
         {
             if (version == _translateVersion)
                 _isTranslating = false;
+            UpdateTranslationBox();
             Invalidate();
         }
     }
@@ -446,6 +467,33 @@ public sealed class SelectionOverlay : Form
         _translateVersion++;
         _isTranslating = false;
         _translationText = "";
+        _translationBox.Visible = false;
+    }
+
+    private void UpdateTranslationBox()
+    {
+        if (string.IsNullOrEmpty(_translationText) || !HasSelection)
+        {
+            _translationBox.Visible = false;
+            return;
+        }
+
+        var rect = GetTranslationPanelRect();
+        if (rect.IsEmpty)
+        {
+            _translationBox.Visible = false;
+            return;
+        }
+
+        var pad = Si(14);
+        _translationBox.Bounds = new Rectangle(
+            rect.Left + pad,
+            rect.Top + pad,
+            Math.Max(1, rect.Width - pad * 2),
+            Math.Max(1, rect.Height - pad * 2));
+        _translationBox.Text = _translationText;
+        if (!_translationBox.Visible)
+            _translationBox.Visible = true;
     }
 
     /// <summary>
@@ -469,7 +517,7 @@ public sealed class SelectionOverlay : Form
         const TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding;
         var measured = TextRenderer.MeasureText(_translationText, TranslationFont,
             new Size(Math.Max(1, width - pad * 2), 0), flags);
-        var height = Math.Max(Si(60), measured.Height + pad * 2);
+        var height = Math.Max(Si(60), measured.Height + pad * 2 + Si(6));
 
         var rightSpace = areaClient.Right - (_selection.Right + gap);
         var leftSpace = (_selection.Left - gap) - areaClient.Left;
@@ -527,16 +575,13 @@ public sealed class SelectionOverlay : Form
         var rect = GetTranslationPanelRect();
         if (rect.IsEmpty) return;
 
-        var pad = Si(14);
         using var path = RoundRect(rect, Si(10));
         using var bg = new SolidBrush(TranslationPanelColor);
         g.FillPath(bg, path);
         using var border = new Pen(Color.FromArgb(140, 110, 160, 255), Sc(1f));
         g.DrawPath(border, path);
 
-        var textRect = new Rectangle(rect.Left + pad, rect.Top + pad, rect.Width - pad * 2, rect.Height - pad * 2);
-        TextRenderer.DrawText(g, _translationText, TranslationFont, textRect, TranslationTextColor,
-            TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        // 译文文字由子控件 _translationBox 绘制（只读 TextBox，可选中复制）
     }
 
     // ---------- 剪贴板 / 保存 ----------
