@@ -27,6 +27,9 @@ packages/
 # dotnet
 *.binlog
 
+# Local credentials (never commit)
+apikey/
+
 # OS
 Thumbs.db
 .DS_Store
