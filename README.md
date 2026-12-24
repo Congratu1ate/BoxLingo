@@ -6,38 +6,59 @@ Windows 桌面端轻量级截屏翻译工具 —— 按快捷键 → 框选区�
 
 ## 当前进度
 
-- [x] 第 1 周：托盘常驻、全局快捷键（默认 `Ctrl+Alt+T`）、框选截屏、截屏预览
-- [ ] 第 2 周：接入 OCR（`Windows.Media.Ocr`）与翻译接口
-- [ ] 第 3 周：悬浮窗、设置界面、术语保护
-- [ ] 第 4 周：性能与兼容性测试、打包 v1.0
+- [x] 第 1 周：托盘常驻、全局快捷键（默认 `Ctrl+Alt+T`）、框选截屏
+- [x] 第 2 周：OCR（`Windows.Media.Ocr`）+ 翻译接口（百度）+ 完整链路
+- [x] 第 3 周：悬浮结果窗、设置界面、术语保护、DPAPI 密钥加密、开机自启
+- [x] 第 4 周：Release 构建、内存基线、自包含打包、CI、安装脚本
 
 ## 技术栈
 
-C# / .NET 10 / WinForms；全局快捷键 `RegisterHotKey`；截屏 `CopyFromScreen`。
+C# / .NET 10 / WinForms；全局快捷键 `RegisterHotKey`；截屏 `CopyFromScreen`；OCR `Windows.Media.Ocr`；翻译百度 API；密钥 DPAPI 加密。
 
 ## 目录结构
 
 ```
-src/BoxLingo/        应用主项目
-  App/               托盘与应用上下文
-  Capture/           框选遮罩、截屏、预览窗
-  Config/            配置（JSON）
-  Hotkeys/           快捷键解析与注册
-  Native/            Win32 P/Invoke
-tests/BoxLingo.Tests 单元测试
+src/BoxLingo/          应用主项目
+  App/                 托盘与应用上下文
+  Capture/             框选遮罩、截屏
+  Config/              配置（JSON + DPAPI）
+  Hotkeys/             快捷键解析与注册
+  Native/              Win32 P/Invoke
+  Ocr/                 离线 OCR
+  Platform/            开机自启等平台能力
+  Result/              悬浮结果窗
+  Settings/            设置界面
+  Text/                术语保护与文本清理
+  Translation/         翻译接口
+tests/BoxLingo.Tests   单元测试
+installer/             Inno Setup 安装脚本
 ```
 
 ## 构建与运行
 
 ```powershell
-dotnet build BoxLingo.sln
+# 开发运行（需 .NET 10 SDK）
 dotnet run --project src/BoxLingo
-```
 
-> 运行后程序驻留系统托盘，按 `Ctrl+Alt+T`（默认）框选截屏；右键托盘图标可退出。
-
-## 测试
-
-```powershell
+# 单元测试
 dotnet test BoxLingo.sln
 ```
+
+> 运行后程序驻留系统托盘，按 `Ctrl+Alt+T`（默认）框选截屏；右键托盘图标进入设置或退出。
+
+## 打包与安装
+
+```powershell
+# 自包含单文件（无需安装 .NET 运行时）
+dotnet publish src/BoxLingo/BoxLingo.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/win-x64
+```
+
+产物为 `publish/win-x64/BoxLingo.exe`（自包含，约 135 MB）。安装包脚本见 [installer/BoxLingo.iss](./installer/BoxLingo.iss)，用 [Inno Setup](https://jrsoftware.org/isinfo.php) 编译生成安装程序。
+
+## 内存基线（Release，启动空闲）
+
+| 指标 | 实测 | 目标 |
+|---|---|---|
+| 专用工作集（Private Working Set） | ~8.8 MB | ≤ 50 MB（上限 163 MB） |
+
+> 数据为启动后空闲测量；连续翻译 50 次后的内存待实测。
