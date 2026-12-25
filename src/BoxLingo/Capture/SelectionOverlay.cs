@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using BoxLingo.App;
 
 namespace BoxLingo.Capture;
 
@@ -12,7 +13,7 @@ public sealed class SelectionOverlay : Form
 {
     private enum DragMode { None, Creating, Moving, Resizing }
 
-    private enum ToolAction { Pen, Rect, Ellipse, Color, Translate, Save, Copy, Pin, Cancel, Confirm }
+    private enum ToolAction { Pen, Width, Rect, Ellipse, Color, Translate, Save, Copy, Pin, Cancel, Confirm }
 
     private static readonly Color MaskColor = Color.FromArgb(120, 0, 0, 0);
     private static readonly Color BorderColor = Color.FromArgb(255, 0, 120, 215);
@@ -30,14 +31,14 @@ public sealed class SelectionOverlay : Form
 
     private static readonly ToolAction[] Tools =
     {
-        ToolAction.Pen, ToolAction.Rect, ToolAction.Ellipse, ToolAction.Color,
+        ToolAction.Pen, ToolAction.Width, ToolAction.Rect, ToolAction.Ellipse, ToolAction.Color,
         ToolAction.Translate, ToolAction.Save, ToolAction.Copy, ToolAction.Pin,
         ToolAction.Cancel, ToolAction.Confirm,
     };
 
     private static readonly string[] ToolLabels =
     {
-        "画笔", "矩形", "椭圆", "颜色", "翻译", "保存", "复制", "钉住", "取消", "完成",
+        "画笔", "粗细", "矩形", "椭圆", "颜色", "翻译", "保存", "复制", "钉住", "取消", "完成",
     };
 
     private enum AnnotationKind { Pen, Rectangle, Ellipse }
@@ -46,9 +47,12 @@ public sealed class SelectionOverlay : Form
     {
         public AnnotationKind Kind { get; set; }
         public Color Color { get; set; }
+        public float Width { get; set; }
         public List<PointF> Points { get; } = new();
         public RectangleF Rect { get; set; }
     }
+
+    private static readonly float[] StrokeWidths = { 2f, 4f, 6f, 10f, 14f };
 
     private readonly Bitmap _screenshot;
     private readonly Func<Bitmap, Task<string>>? _translateAsync;
@@ -73,6 +77,7 @@ public sealed class SelectionOverlay : Form
     private Point _draftStart;
     private ToolAction? _activeTool;
     private Color _brushColor = Color.FromArgb(255, 240, 68, 82);
+    private float _strokeWidth = 4f;
 
     /// <summary>选中的区域（屏幕物理坐标）。</summary>
     public Rectangle SelectedRegion { get; private set; }
@@ -460,6 +465,9 @@ public sealed class SelectionOverlay : Form
             case ToolAction.Color:
                 PickColor();
                 break;
+            case ToolAction.Width:
+                PickStrokeWidth();
+                break;
             case ToolAction.Translate:
                 _ = RequestTranslationAsync();
                 break;
@@ -498,9 +506,9 @@ public sealed class SelectionOverlay : Form
         _draftStart = clamped;
         _draft = _activeTool switch
         {
-            ToolAction.Pen => new Annotation { Kind = AnnotationKind.Pen, Color = _brushColor },
-            ToolAction.Rect => new Annotation { Kind = AnnotationKind.Rectangle, Color = _brushColor },
-            ToolAction.Ellipse => new Annotation { Kind = AnnotationKind.Ellipse, Color = _brushColor },
+            ToolAction.Pen => new Annotation { Kind = AnnotationKind.Pen, Color = _brushColor, Width = _strokeWidth },
+            ToolAction.Rect => new Annotation { Kind = AnnotationKind.Rectangle, Color = _brushColor, Width = _strokeWidth },
+            ToolAction.Ellipse => new Annotation { Kind = AnnotationKind.Ellipse, Color = _brushColor, Width = _strokeWidth },
             _ => null,
         };
 
@@ -572,7 +580,7 @@ public sealed class SelectionOverlay : Form
 
     private void DrawAnnotation(Graphics g, Annotation a)
     {
-        using var pen = new Pen(a.Color, Sc(2.6f))
+        using var pen = new Pen(a.Color, Sc(a.Width))
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round,
@@ -613,6 +621,50 @@ public sealed class SelectionOverlay : Form
                 _activeTool = ToolAction.Pen;
         }
         Invalidate();
+    }
+
+    private void PickStrokeWidth()
+    {
+        var menu = new BrandContextMenu();
+
+        foreach (var width in StrokeWidths)
+        {
+            var w = width;
+            var current = Math.Abs(_strokeWidth - w) < 0.01f;
+            var icon = CreateStrokePreview(w, _brushColor);
+            menu.AddAction($"{(current ? "✓ " : "")}{w:0.#} px", null, icon, () =>
+            {
+                _strokeWidth = w;
+                _status = $"笔宽 {_strokeWidth:0.#} px";
+                Invalidate();
+            });
+        }
+
+        var toolbar = GetToolbarRect();
+        var index = Array.IndexOf(Tools, ToolAction.Width);
+        var button = GetButtonRect(toolbar, index);
+        var below = new Point(button.Left, button.Bottom + Si(4));
+        var screenBelow = PointToScreen(below);
+        var area = Screen.FromPoint(screenBelow).WorkingArea;
+        if (area.Bottom - screenBelow.Y < Si(240))
+            menu.Show(this, new Point(button.Left, button.Top - Si(4)), ToolStripDropDownDirection.AboveLeft);
+        else
+            menu.Show(this, below, ToolStripDropDownDirection.BelowLeft);
+    }
+
+    private static Bitmap CreateStrokePreview(float width, Color color)
+    {
+        var bmp = new Bitmap(20, 20);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.Transparent);
+        using var pen = new Pen(color, Math.Clamp(width, 1f, 10f))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+        };
+        g.DrawLine(pen, 3, 10, 17, 10);
+        return bmp;
     }
 
     private void PinSelection()
