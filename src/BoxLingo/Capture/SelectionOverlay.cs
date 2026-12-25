@@ -1,6 +1,7 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.ComponentModel;
 using BoxLingo.App;
 
 namespace BoxLingo.Capture;
@@ -52,8 +53,6 @@ public sealed class SelectionOverlay : Form
         public RectangleF Rect { get; set; }
     }
 
-    private static readonly float[] StrokeWidths = { 2f, 4f, 6f, 10f, 14f };
-
     private readonly Bitmap _screenshot;
     private readonly Func<Bitmap, Task<string>>? _translateAsync;
 
@@ -78,6 +77,7 @@ public sealed class SelectionOverlay : Form
     private ToolAction? _activeTool;
     private Color _brushColor = Color.FromArgb(255, 240, 68, 82);
     private float _strokeWidth = 4f;
+    private readonly StrokeWidthPopup _widthPopup;
 
     /// <summary>选中的区域（屏幕物理坐标）。</summary>
     public Rectangle SelectedRegion { get; private set; }
@@ -117,6 +117,16 @@ public sealed class SelectionOverlay : Form
             Cursor = Cursors.IBeam,
         };
         Controls.Add(_translationBox);
+
+        _widthPopup = new StrokeWidthPopup(
+            v => { _strokeWidth = v; Invalidate(); },
+            PickColor)
+        {
+            Size = new Size(Si(280), Si(44)),
+            Visible = false,
+        };
+        _widthPopup.SyncValue((int)Math.Round(_strokeWidth));
+        Controls.Add(_widthPopup);
     }
 
     // ---------- 尺寸换算 ----------
@@ -250,10 +260,15 @@ public sealed class SelectionOverlay : Form
             if (button >= 0)
             {
                 _pressedButton = button;
+                if (Tools[button] != ToolAction.Width)
+                    _widthPopup.Visible = false;
                 Invalidate();
                 base.OnMouseDown(e);
                 return;
             }
+
+            if (_widthPopup.Visible)
+                _widthPopup.Visible = false;
 
             if (InTranslationPanel(e.Location))
             {
@@ -385,6 +400,12 @@ public sealed class SelectionOverlay : Form
     {
         if (e.KeyCode == Keys.Escape)
         {
+            if (_widthPopup.Visible)
+            {
+                _widthPopup.Visible = false;
+                return;
+            }
+
             DialogResult = DialogResult.Cancel;
             Close();
             return;
@@ -417,6 +438,7 @@ public sealed class SelectionOverlay : Form
         _selection = rect;
         ClearTranslation();
         ClearAnnotations();
+        _widthPopup.Visible = false;
         Invalidate();
     }
 
@@ -466,7 +488,7 @@ public sealed class SelectionOverlay : Form
                 PickColor();
                 break;
             case ToolAction.Width:
-                PickStrokeWidth();
+                ToggleWidthPopup();
                 break;
             case ToolAction.Translate:
                 _ = RequestTranslationAsync();
@@ -617,54 +639,42 @@ public sealed class SelectionOverlay : Form
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
             _brushColor = dialog.Color;
+            _widthPopup.BrushColor = _brushColor;
+            _widthPopup.Invalidate();
             if (_activeTool is null)
                 _activeTool = ToolAction.Pen;
         }
         Invalidate();
     }
 
-    private void PickStrokeWidth()
+    private void ToggleWidthPopup()
     {
-        var menu = new BrandContextMenu();
-
-        foreach (var width in StrokeWidths)
+        if (_widthPopup.Visible)
         {
-            var w = width;
-            var current = Math.Abs(_strokeWidth - w) < 0.01f;
-            var icon = CreateStrokePreview(w, _brushColor);
-            menu.AddAction($"{(current ? "✓ " : "")}{w:0.#} px", null, icon, () =>
-            {
-                _strokeWidth = w;
-                _status = $"笔宽 {_strokeWidth:0.#} px";
-                Invalidate();
-            });
+            _widthPopup.Visible = false;
+            return;
         }
+
+        _widthPopup.BrushColor = _brushColor;
+        _widthPopup.SyncValue((int)Math.Round(_strokeWidth));
 
         var toolbar = GetToolbarRect();
         var index = Array.IndexOf(Tools, ToolAction.Width);
         var button = GetButtonRect(toolbar, index);
-        var below = new Point(button.Left, button.Bottom + Si(4));
-        var screenBelow = PointToScreen(below);
-        var area = Screen.FromPoint(screenBelow).WorkingArea;
-        if (area.Bottom - screenBelow.Y < Si(240))
-            menu.Show(this, new Point(button.Left, button.Top - Si(4)), ToolStripDropDownDirection.AboveLeft);
-        else
-            menu.Show(this, below, ToolStripDropDownDirection.BelowLeft);
-    }
 
-    private static Bitmap CreateStrokePreview(float width, Color color)
-    {
-        var bmp = new Bitmap(20, 20);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
-        using var pen = new Pen(color, Math.Clamp(width, 1f, 10f))
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-        };
-        g.DrawLine(pen, 3, 10, 17, 10);
-        return bmp;
+        var width = Si(280);
+        var height = Si(44);
+        _widthPopup.Size = new Size(width, height);
+
+        var x = Math.Clamp(button.Left, Si(4), Math.Max(Si(4), ClientSize.Width - width - Si(4)));
+        var y = button.Bottom + Si(6);
+        if (y + height > ClientSize.Height - Si(4))
+            y = button.Top - height - Si(6);
+        y = Math.Clamp(y, Si(4), Math.Max(Si(4), ClientSize.Height - height - Si(4)));
+
+        _widthPopup.Location = new Point(x, y);
+        _widthPopup.Visible = true;
+        _widthPopup.BringToFront();
     }
 
     private void PinSelection()
@@ -1075,5 +1085,175 @@ public sealed class SelectionOverlay : Form
         path.AddArc(rect.Left, rect.Bottom - d, d, d, 90, 90);
         path.CloseFigure();
         return path;
+    }
+
+    /// <summary>「粗细」滑块浮层：拖动滑块实时改线宽，右侧色块可点开颜色对话框。</summary>
+    private sealed class StrokeWidthPopup : Control
+    {
+        public const int MinValue = 1;
+        public const int MaxValue = 20;
+
+        private readonly Action<int> _onValueChanged;
+        private readonly Action _onColorClick;
+        private int _value = 4;
+        private bool _dragging;
+
+        public StrokeWidthPopup(Action<int> onValueChanged, Action onColorClick)
+        {
+            _onValueChanged = onValueChanged;
+            _onColorClick = onColorClick;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer, true);
+            BackColor = Color.FromArgb(32, 34, 40);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            Visible = false;
+        }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public Color BrushColor { get; set; } = Color.White;
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public int Value
+        {
+            get => _value;
+            set
+            {
+                var v = Math.Clamp(value, MinValue, MaxValue);
+                if (v == _value) return;
+                _value = v;
+                _onValueChanged(v);
+                Invalidate();
+            }
+        }
+
+        public void SyncValue(int value)
+        {
+            _value = Math.Clamp(value, MinValue, MaxValue);
+            Invalidate();
+        }
+
+        private float DpiScale => DeviceDpi / 96f;
+
+        private int TrackLeft => (int)Math.Round(54 * DpiScale);
+
+        private int TrackRight => (int)Math.Round(190 * DpiScale);
+
+        private Rectangle ColorRect
+        {
+            get
+            {
+                var size = (int)Math.Round(24 * DpiScale);
+                return new Rectangle((int)Math.Round(236 * DpiScale), (Height - size) / 2, size, size);
+            }
+        }
+
+        private void ApplyFromX(int x)
+        {
+            var t = Math.Clamp((x - TrackLeft) / (float)(TrackRight - TrackLeft), 0f, 1f);
+            Value = (int)Math.Round(MinValue + t * (MaxValue - MinValue));
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (Width > 0 && Height > 0)
+            {
+                using var path = RoundRect(new Rectangle(0, 0, Width, Height), (int)Math.Round(8 * DpiScale));
+                var old = Region;
+                Region = new Region(path);
+                old?.Dispose();
+            }
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+
+            if (ColorRect.Contains(e.Location))
+            {
+                _onColorClick();
+                return;
+            }
+
+            _dragging = true;
+            ApplyFromX(e.X);
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_dragging)
+            {
+                ApplyFromX(e.X);
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button == MouseButtons.Left)
+                _dragging = false;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Value = _value + Math.Sign(e.Delta);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.FromArgb(32, 34, 40));
+
+            var s = DpiScale;
+            int S(float v) => (int)Math.Round(v * s);
+
+            using (var border = new Pen(Color.FromArgb(90, 110, 125, 150), 1f))
+            using (var path = RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), S(8)))
+                g.DrawPath(border, path);
+
+            TextRenderer.DrawText(g, "粗细", UiFont,
+                new Rectangle(S(10), 0, S(42), Height), TextColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            var cy = Height / 2;
+            var left = TrackLeft;
+            var right = TrackRight;
+
+            using (var trackPen = new Pen(Color.FromArgb(100, 106, 120), S(4)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawLine(trackPen, left, cy, right, cy);
+
+            var ratio = (float)(_value - MinValue) / (MaxValue - MinValue);
+            var knobX = (int)Math.Round(left + (right - left) * ratio);
+
+            if (knobX > left)
+            {
+                using var activePen = new Pen(AccentColor, S(4)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawLine(activePen, left, cy, knobX, cy);
+            }
+
+            var r = S(8);
+            using (var knobFill = new SolidBrush(Color.White))
+                g.FillEllipse(knobFill, knobX - r, cy - r, r * 2, r * 2);
+            using (var knobPen = new Pen(AccentColor, S(2)))
+                g.DrawEllipse(knobPen, knobX - r, cy - r, r * 2, r * 2);
+
+            TextRenderer.DrawText(g, _value.ToString(), UiFont,
+                new Rectangle(S(196), 0, S(30), Height), TextColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            var cr = ColorRect;
+            using (var fill = new SolidBrush(BrushColor))
+                g.FillRectangle(fill, cr);
+            using (var swatchPen = new Pen(Color.FromArgb(235, 238, 245), S(1.5f)))
+                g.DrawRectangle(swatchPen, cr.X, cr.Y, cr.Width, cr.Height);
+        }
     }
 }
