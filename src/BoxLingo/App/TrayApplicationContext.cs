@@ -36,13 +36,11 @@ public sealed class TrayApplicationContext : ApplicationContext
 
     private NotifyIcon BuildTrayIcon()
     {
-        var menu = new ContextMenuStrip();
-        _captureMenuItem = new ToolStripMenuItem($"截屏翻译（{_config.Hotkey}）");
-        _captureMenuItem.Click += (_, _) => TriggerCapture();
-        menu.Items.Add(_captureMenuItem);
-        menu.Items.Add("设置", null, (_, _) => ShowSettings());
+        var menu = new BrandContextMenu();
+        _captureMenuItem = menu.AddAction("截屏翻译", _config.Hotkey, TrayIcons.Screenshot, TriggerCapture);
+        menu.AddAction("设置", null, TrayIcons.Settings, ShowSettings);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出", null, (_, _) => ExitThread());
+        menu.AddAction("退出", null, TrayIcons.Exit, ExitThread);
 
         var icon = new NotifyIcon
         {
@@ -156,7 +154,7 @@ public sealed class TrayApplicationContext : ApplicationContext
         }
 
         if (_captureMenuItem is not null)
-            _captureMenuItem.Text = $"截屏翻译（{_config.Hotkey}）";
+            _captureMenuItem.ShortcutKeyDisplayString = _config.Hotkey;
 
         _translator?.Dispose();
         _translator = TranslatorFactory.Create(_config);
