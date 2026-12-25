@@ -96,6 +96,13 @@ public sealed class TrayApplicationContext : ApplicationContext
             // 点「翻译」时由遮罩回调：OCR → 翻译 → 返回译文；遮罩保持打开，可继续调整选区或再次翻译
             using var overlay = new SelectionOverlay(fullScreen, TranslateRegionAsync);
             overlay.ShowDialog();
+
+            // 点「钉住」时遮罩已把带批注的截图交出来，等对话框关闭后再显示钉在桌面上的窗口
+            if (overlay.PinnedBitmap is not null)
+            {
+                var pin = new PinnedImageForm(overlay.PinnedBitmap, overlay.SelectedRegion);
+                pin.Show();
+            }
         }
         catch (Exception ex)
         {

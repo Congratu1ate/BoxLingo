@@ -12,7 +12,7 @@ public sealed class SelectionOverlay : Form
 {
     private enum DragMode { None, Creating, Moving, Resizing }
 
-    private enum ToolAction { Translate, Save, Copy, Cancel, Confirm }
+    private enum ToolAction { Pen, Rect, Ellipse, Color, Translate, Save, Copy, Pin, Cancel, Confirm }
 
     private static readonly Color MaskColor = Color.FromArgb(120, 0, 0, 0);
     private static readonly Color BorderColor = Color.FromArgb(255, 0, 120, 215);
@@ -30,10 +30,25 @@ public sealed class SelectionOverlay : Form
 
     private static readonly ToolAction[] Tools =
     {
-        ToolAction.Translate, ToolAction.Save, ToolAction.Copy, ToolAction.Cancel, ToolAction.Confirm,
+        ToolAction.Pen, ToolAction.Rect, ToolAction.Ellipse, ToolAction.Color,
+        ToolAction.Translate, ToolAction.Save, ToolAction.Copy, ToolAction.Pin,
+        ToolAction.Cancel, ToolAction.Confirm,
     };
 
-    private static readonly string[] ToolLabels = { "翻译", "保存", "复制", "取消", "完成" };
+    private static readonly string[] ToolLabels =
+    {
+        "画笔", "矩形", "椭圆", "颜色", "翻译", "保存", "复制", "钉住", "取消", "完成",
+    };
+
+    private enum AnnotationKind { Pen, Rectangle, Ellipse }
+
+    private sealed class Annotation
+    {
+        public AnnotationKind Kind { get; set; }
+        public Color Color { get; set; }
+        public List<PointF> Points { get; } = new();
+        public RectangleF Rect { get; set; }
+    }
 
     private readonly Bitmap _screenshot;
     private readonly Func<Bitmap, Task<string>>? _translateAsync;
@@ -53,8 +68,17 @@ public sealed class SelectionOverlay : Form
     private int _translateVersion;
     private readonly TextBox _translationBox;
 
+    private readonly List<Annotation> _annotations = new();
+    private Annotation? _draft;
+    private Point _draftStart;
+    private ToolAction? _activeTool;
+    private Color _brushColor = Color.FromArgb(255, 240, 68, 82);
+
     /// <summary>选中的区域（屏幕物理坐标）。</summary>
     public Rectangle SelectedRegion { get; private set; }
+
+    /// <summary>点击「钉住」时生成的带批注图像（由调用方在对话框关闭后显示为桌面钉图）。</summary>
+    public Bitmap? PinnedBitmap { get; private set; }
 
     public bool HasSelection => _selection.Width > 0 && _selection.Height > 0;
 
@@ -102,7 +126,7 @@ public sealed class SelectionOverlay : Form
     {
         if (!HasSelection) return Rectangle.Empty;
 
-        var bw = Si(62);
+        var bw = Si(56);
         var bh = Si(30);
         var gap = Si(4);
         var pad = Si(10);
@@ -122,7 +146,7 @@ public sealed class SelectionOverlay : Form
 
     private Rectangle GetButtonRect(Rectangle toolbar, int index)
     {
-        var bw = Si(62);
+        var bw = Si(56);
         var bh = Si(30);
         var gap = Si(4);
         var pad = Si(10);
@@ -188,6 +212,12 @@ public sealed class SelectionOverlay : Form
             return;
         }
 
+        if (_activeTool is not null)
+        {
+            Cursor = Cursors.Cross;
+            return;
+        }
+
         var handle = HitHandle(p);
         if (handle >= 0)
         {
@@ -226,6 +256,13 @@ public sealed class SelectionOverlay : Form
                 return;
             }
 
+            if (_activeTool is not null && _selection.Contains(e.Location))
+            {
+                BeginAnnotation(e.Location);
+                base.OnMouseDown(e);
+                return;
+            }
+
             var handle = HitHandle(e.Location);
             if (handle >= 0)
             {
@@ -246,6 +283,7 @@ public sealed class SelectionOverlay : Form
                 _dragStart = e.Location;
                 _selection = new Rectangle(e.Location, Size.Empty);
                 ClearTranslation();
+                ClearAnnotations();
                 _status = "";
                 _hoverButton = -1;
             }
@@ -258,6 +296,14 @@ public sealed class SelectionOverlay : Form
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (_draft is not null)
+        {
+            UpdateDraft(e.Location);
+            Invalidate();
+            base.OnMouseMove(e);
+            return;
+        }
+
         if (_mode == DragMode.None)
         {
             var hover = HitButton(e.Location);
@@ -292,6 +338,14 @@ public sealed class SelectionOverlay : Form
     {
         if (e.Button == MouseButtons.Left)
         {
+            if (_draft is not null)
+            {
+                UpdateDraft(e.Location);
+                EndDraft();
+                base.OnMouseUp(e);
+                return;
+            }
+
             if (_pressedButton >= 0)
             {
                 var idx = _pressedButton;
@@ -357,6 +411,7 @@ public sealed class SelectionOverlay : Form
         if (rect == _selection) return;
         _selection = rect;
         ClearTranslation();
+        ClearAnnotations();
         Invalidate();
     }
 
@@ -394,6 +449,17 @@ public sealed class SelectionOverlay : Form
     {
         switch (Tools[index])
         {
+            case ToolAction.Pen:
+            case ToolAction.Rect:
+            case ToolAction.Ellipse:
+                _activeTool = _activeTool == Tools[index] ? null : Tools[index];
+                _draft = null;
+                Cursor = _activeTool is null ? Cursors.Default : Cursors.Cross;
+                Invalidate();
+                break;
+            case ToolAction.Color:
+                PickColor();
+                break;
             case ToolAction.Translate:
                 _ = RequestTranslationAsync();
                 break;
@@ -410,12 +476,149 @@ public sealed class SelectionOverlay : Form
             case ToolAction.Save:
                 SaveSelection();
                 break;
+            case ToolAction.Pin:
+                PinSelection();
+                break;
         }
     }
 
     private void Finish()
     {
         if (!HasSelection) return;
+        SelectedRegion = ToScreen(_selection);
+        DialogResult = DialogResult.OK;
+        Close();
+    }
+
+    // ---------- 批注（画笔 / 矩形 / 椭圆 / 颜色 / 钉住） ----------
+
+    private void BeginAnnotation(Point p)
+    {
+        var clamped = ClampToSelection(p);
+        _draftStart = clamped;
+        _draft = _activeTool switch
+        {
+            ToolAction.Pen => new Annotation { Kind = AnnotationKind.Pen, Color = _brushColor },
+            ToolAction.Rect => new Annotation { Kind = AnnotationKind.Rectangle, Color = _brushColor },
+            ToolAction.Ellipse => new Annotation { Kind = AnnotationKind.Ellipse, Color = _brushColor },
+            _ => null,
+        };
+
+        if (_draft is null) return;
+        if (_draft.Kind == AnnotationKind.Pen)
+        {
+            _draft.Points.Add(clamped);
+            _draft.Points.Add(clamped);
+        }
+        Invalidate();
+    }
+
+    private void UpdateDraft(Point p)
+    {
+        if (_draft is null) return;
+
+        var clamped = ClampToSelection(p);
+        if (_draft.Kind == AnnotationKind.Pen)
+        {
+            var last = _draft.Points[^1];
+            if (last.X != clamped.X || last.Y != clamped.Y)
+                _draft.Points.Add(clamped);
+        }
+        else
+        {
+            var l = Math.Min(_draftStart.X, clamped.X);
+            var t = Math.Min(_draftStart.Y, clamped.Y);
+            var r = Math.Max(_draftStart.X, clamped.X);
+            var b = Math.Max(_draftStart.Y, clamped.Y);
+            _draft.Rect = RectangleF.FromLTRB(l, t, r, b);
+        }
+    }
+
+    private void EndDraft()
+    {
+        if (_draft is null) return;
+        var d = _draft;
+        _draft = null;
+
+        var valid = d.Kind == AnnotationKind.Pen
+            ? d.Points.Count >= 2
+            : d.Rect.Width >= 2 && d.Rect.Height >= 2;
+
+        if (valid)
+        {
+            _annotations.Add(d);
+            CopySelectionToClipboard(); // 把批注一并写入剪贴板
+        }
+        Invalidate();
+    }
+
+    private Point ClampToSelection(Point p) => new(
+        Math.Clamp(p.X, _selection.Left, _selection.Right),
+        Math.Clamp(p.Y, _selection.Top, _selection.Bottom));
+
+    private void ClearAnnotations()
+    {
+        _annotations.Clear();
+        _draft = null;
+    }
+
+    private void DrawAnnotations(Graphics g)
+    {
+        foreach (var a in _annotations)
+            DrawAnnotation(g, a);
+        if (_draft is not null)
+            DrawAnnotation(g, _draft);
+    }
+
+    private void DrawAnnotation(Graphics g, Annotation a)
+    {
+        using var pen = new Pen(a.Color, Sc(2.6f))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round,
+        };
+
+        switch (a.Kind)
+        {
+            case AnnotationKind.Pen:
+                if (a.Points.Count >= 2)
+                    g.DrawLines(pen, a.Points.ToArray());
+                break;
+            case AnnotationKind.Rectangle:
+                if (a.Rect.Width > 0 && a.Rect.Height > 0)
+                    g.DrawRectangle(pen, a.Rect.X, a.Rect.Y, a.Rect.Width, a.Rect.Height);
+                break;
+            case AnnotationKind.Ellipse:
+                if (a.Rect.Width > 0 && a.Rect.Height > 0)
+                    g.DrawEllipse(pen, a.Rect);
+                break;
+        }
+    }
+
+    private void PickColor()
+    {
+        using var dialog = new ColorDialog
+        {
+            Color = _brushColor,
+            FullOpen = true,
+            AllowFullOpen = true,
+            SolidColorOnly = false,
+        };
+
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            _brushColor = dialog.Color;
+            if (_activeTool is null)
+                _activeTool = ToolAction.Pen;
+        }
+        Invalidate();
+    }
+
+    private void PinSelection()
+    {
+        if (!HasSelection) return;
+        PinnedBitmap = RenderSelection();
         SelectedRegion = ToScreen(_selection);
         DialogResult = DialogResult.OK;
         Close();
@@ -443,7 +646,7 @@ public sealed class SelectionOverlay : Form
 
         try
         {
-            using var cropped = CropSelection();
+            using var cropped = RenderSelection();
             var result = await _translateAsync(cropped);
             if (version == _translateVersion)
                 _translationText = result;
@@ -629,7 +832,7 @@ public sealed class SelectionOverlay : Form
 
         try
         {
-            using var bitmap = CropSelection();
+            using var bitmap = RenderSelection();
             bitmap.Save(dialog.FileName, ImageFormat.Png);
             _status = "已保存：" + Path.GetFileName(dialog.FileName);
         }
@@ -643,6 +846,23 @@ public sealed class SelectionOverlay : Form
     {
         var rect = ToScreen(_selection);
         return CaptureService.Crop(_screenshot, rect, SystemInformation.VirtualScreen.Location);
+    }
+
+    /// <summary>裁剪截屏并把批注一起画进结果（用于复制 / 保存 / 钉住）。</summary>
+    private Bitmap RenderSelection()
+    {
+        var crop = CropSelection();
+        if (_annotations.Count == 0 && _draft is null)
+            return crop;
+
+        using var g = Graphics.FromImage(crop);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var state = g.Save();
+        g.SetClip(new Rectangle(0, 0, crop.Width, crop.Height));
+        g.TranslateTransform(-_selection.Left, -_selection.Top);
+        DrawAnnotations(g);
+        g.Restore(state);
+        return crop;
     }
 
     private Rectangle ToScreen(Rectangle clientRect)
@@ -681,6 +901,11 @@ public sealed class SelectionOverlay : Form
         using (var pen = new Pen(BorderColor, Sc(1.5f)))
             g.DrawRectangle(pen, r);
 
+        var clipState = g.Save();
+        g.SetClip(r, CombineMode.Intersect);
+        DrawAnnotations(g);
+        g.Restore(clipState);
+
         DrawTranslationPanel(g);
         DrawHandles(g, r);
         DrawInfoBar(g);
@@ -691,7 +916,7 @@ public sealed class SelectionOverlay : Form
 
     private void DrawHint(Graphics g)
     {
-        const string hint = "拖动鼠标框选区域 · Esc 取消 · Enter 完成 · 点「翻译」在旁侧显示译文";
+        const string hint = "拖动鼠标框选区域 · Esc 取消 · Enter 完成 · 工具栏可批注 / 翻译 / 钉住";
         var size = TextRenderer.MeasureText(hint, HintFont);
         var w = size.Width + Si(28);
         var h = size.Height + Si(14);
@@ -751,15 +976,31 @@ public sealed class SelectionOverlay : Form
         {
             var rect = GetButtonRect(toolbar, i);
             var primary = Tools[i] == ToolAction.Confirm;
-            if (primary || i == _hoverButton || i == _pressedButton)
+            var active = Tools[i] == _activeTool;
+            if (primary || active || i == _hoverButton || i == _pressedButton)
             {
                 using var p = RoundRect(rect, Si(6));
-                using var b = new SolidBrush(primary ? AccentColor : HoverColor);
+                using var b = new SolidBrush(primary || active ? AccentColor : HoverColor);
                 g.FillPath(b, p);
             }
 
-            TextRenderer.DrawText(g, ToolLabels[i], UiFont, rect, TextColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            if (Tools[i] == ToolAction.Color)
+            {
+                var sw = Si(11);
+                var swRect = new Rectangle(rect.Left + Si(8), rect.Top + (rect.Height - sw) / 2, sw, sw);
+                using var sb = new SolidBrush(_brushColor);
+                using var sp = new Pen(Color.White, Sc(1f));
+                g.FillEllipse(sb, swRect);
+                g.DrawEllipse(sp, swRect);
+                var textRect = new Rectangle(rect.Left + Si(21), rect.Top, rect.Width - Si(21), rect.Height);
+                TextRenderer.DrawText(g, ToolLabels[i], UiFont, textRect, TextColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+            else
+            {
+                TextRenderer.DrawText(g, ToolLabels[i], UiFont, rect, TextColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
         }
     }
 
