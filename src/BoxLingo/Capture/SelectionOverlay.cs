@@ -69,6 +69,7 @@ public sealed class SelectionOverlay : Form
     private bool _isTranslating;
     private string _translationText = "";
     private int _translateVersion;
+    private Rectangle _translationPanelRect = Rectangle.Empty;
     private readonly TextBox _translationBox;
 
     private readonly List<Annotation> _annotations = new();
@@ -732,6 +733,7 @@ public sealed class SelectionOverlay : Form
         _translateVersion++;
         _isTranslating = false;
         _translationText = "";
+        _translationPanelRect = Rectangle.Empty;
         _translationBox.Visible = false;
     }
 
@@ -739,36 +741,10 @@ public sealed class SelectionOverlay : Form
     {
         if (string.IsNullOrEmpty(_translationText) || !HasSelection)
         {
+            _translationPanelRect = Rectangle.Empty;
             _translationBox.Visible = false;
             return;
         }
-
-        var rect = GetTranslationPanelRect();
-        if (rect.IsEmpty)
-        {
-            _translationBox.Visible = false;
-            return;
-        }
-
-        var pad = Si(14);
-        _translationBox.Bounds = new Rectangle(
-            rect.Left + pad,
-            rect.Top + pad,
-            Math.Max(1, rect.Width - pad * 2),
-            Math.Max(1, rect.Height - pad * 2));
-        _translationBox.Text = _translationText;
-        if (!_translationBox.Visible)
-            _translationBox.Visible = true;
-    }
-
-    /// <summary>
-    /// 译文面板位置：优先选区右侧，其次左侧；左右都放不下时上下二选一（空间更大的一侧）；
-    /// 四周都没空间（如全屏选区）时退回到选区内部左上角。
-    /// </summary>
-    private Rectangle GetTranslationPanelRect()
-    {
-        if (string.IsNullOrEmpty(_translationText) || !HasSelection)
-            return Rectangle.Empty;
 
         var origin = SystemInformation.VirtualScreen.Location;
         var sel = ToScreen(_selection);
@@ -778,43 +754,51 @@ public sealed class SelectionOverlay : Form
         var gap = Si(10);
         var pad = Si(14);
         var width = Math.Min(Si(320), Math.Max(Si(160), areaClient.Width - gap * 2));
+        var textWidth = Math.Max(1, width - pad * 2);
 
-        const TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding;
-        var measured = TextRenderer.MeasureText(_translationText, TranslationFont,
-            new Size(Math.Max(1, width - pad * 2), 0), flags);
-        var height = Math.Max(Si(60), measured.Height + pad * 2 + Si(6));
+        // 用真实只读 TextBox 的排版测高：TextRenderer.MeasureText 在高 DPI 下偶尔会少算一行
+        _translationBox.Bounds = new Rectangle(0, 0, textWidth, Math.Max(1, _translationBox.Font.Height));
+        _translationBox.ScrollBars = ScrollBars.None;
+        _translationBox.Text = _translationText;
+        var needed = MeasureBoxTextHeight();
 
-        var rightSpace = areaClient.Right - (_selection.Right + gap);
-        var leftSpace = (_selection.Left - gap) - areaClient.Left;
-        var topSpace = (_selection.Top - gap) - areaClient.Top;
-        var bottomSpace = areaClient.Bottom - (_selection.Bottom + gap);
+        var height = Math.Max(Si(60), needed + pad * 2 + Si(4));
+
+        // 面板避让范围 = 选区 ∪ 工具栏（工具栏可能比选区还宽）
+        var block = Rectangle.Union(_selection, GetToolbarRect());
+        var rightSpace = areaClient.Right - (block.Right + gap);
+        var leftSpace = (block.Left - gap) - areaClient.Left;
+        var topSpace = (block.Top - gap) - areaClient.Top;
+        var bottomSpace = areaClient.Bottom - (block.Bottom + gap);
 
         int x, y;
 
         if (rightSpace >= width)
         {
-            x = _selection.Right + gap;
-            y = _selection.Top;
+            x = block.Right + gap;
+            y = block.Top;
+            height = Math.Min(height, Math.Max(Si(60), areaClient.Height - Si(8)));
         }
         else if (leftSpace >= width)
         {
-            x = _selection.Left - gap - width;
-            y = _selection.Top;
+            x = block.Left - gap - width;
+            y = block.Top;
+            height = Math.Min(height, Math.Max(Si(60), areaClient.Height - Si(8)));
         }
         else if (topSpace >= Si(40) || bottomSpace >= Si(40))
         {
             // 左右都狭窄 → 上下二选一（空间更大的一侧）
             if (bottomSpace >= topSpace)
             {
-                x = _selection.Left;
-                y = _selection.Bottom + gap;
+                x = block.Left;
+                y = block.Bottom + gap;
                 height = Math.Min(height, Math.Max(Si(40), bottomSpace));
             }
             else
             {
-                x = _selection.Left;
+                x = block.Left;
                 height = Math.Min(height, Math.Max(Si(40), topSpace));
-                y = _selection.Top - gap - height;
+                y = block.Top - gap - height;
             }
         }
         else
@@ -829,7 +813,37 @@ public sealed class SelectionOverlay : Form
         x = Math.Clamp(x, areaClient.Left, Math.Max(areaClient.Left, areaClient.Right - width));
         y = Math.Clamp(y, areaClient.Top, Math.Max(areaClient.Top, areaClient.Bottom - height));
 
-        return new Rectangle(x, y, width, height);
+        _translationPanelRect = new Rectangle(x, y, width, height);
+
+        _translationBox.Bounds = new Rectangle(
+            x + pad,
+            y + pad,
+            Math.Max(1, width - pad * 2),
+            Math.Max(1, height - pad * 2));
+        if (!_translationBox.Visible)
+            _translationBox.Visible = true;
+
+        // 若空间被压缩导致放不下全文，则显示竖向滚动条，内容仍可滚动查看而不是被截断
+        var finalNeeded = MeasureBoxTextHeight();
+        _translationBox.ScrollBars = finalNeeded > _translationBox.ClientSize.Height
+            ? ScrollBars.Vertical
+            : ScrollBars.None;
+    }
+
+    private int MeasureBoxTextHeight()
+    {
+        if (_translationBox.TextLength == 0)
+            return 0;
+        var last = _translationBox.TextLength - 1;
+        var pos = _translationBox.GetPositionFromCharIndex(last);
+        return pos.Y + _translationBox.Font.Height;
+    }
+
+    private Rectangle GetTranslationPanelRect()
+    {
+        if (string.IsNullOrEmpty(_translationText) || !HasSelection)
+            return Rectangle.Empty;
+        return _translationPanelRect;
     }
 
     private void DrawTranslationPanel(Graphics g)
