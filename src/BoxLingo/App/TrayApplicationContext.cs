@@ -139,7 +139,10 @@ public sealed class TrayApplicationContext : ApplicationContext
         if (cleaned.Length == 0)
             return "未识别到文字。";
 
-        return await TranslateAsync(cleaned);
+        var translated = await TranslateAsync(cleaned);
+
+        // 译文之后附上 OCR 识别得到的原文，方便对照
+        return $"{translated}\n\n———— 原文 ————\n{cleaned}";
     }
 
     private void ShowSettings()
