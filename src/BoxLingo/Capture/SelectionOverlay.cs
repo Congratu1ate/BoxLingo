@@ -709,7 +709,7 @@ public sealed class SelectionOverlay : Form
 
         try
         {
-            using var cropped = RenderSelection();
+            using var cropped = CropSelection(); // OCR 用原始截屏，不带批注
             var result = await _translateAsync(cropped);
             if (version == _translateVersion)
                 _translationText = result;
@@ -871,7 +871,7 @@ public sealed class SelectionOverlay : Form
 
         try
         {
-            using var cropped = CropSelection();
+            using var cropped = RenderSelection(); // 复制到剪贴板的内容包含批注
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 try
